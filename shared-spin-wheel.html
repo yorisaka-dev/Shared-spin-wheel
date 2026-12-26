@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Shared Spin Wheel</title>
+<style>
+:root{color-scheme:dark;--bg:#101326;--panel:#1b2140;--accent:#8b7cff;--text:#f7f7ff}
+*{box-sizing:border-box}
+body{margin:0;min-height:100vh;font-family:system-ui,-apple-system,Segoe UI,sans-serif;background:radial-gradient(circle at top,#29305b,#101326 58%);color:var(--text);display:flex;justify-content:center;padding:28px 14px}
+main{width:min(100%,520px);text-align:center}
+h1{font-size:clamp(2rem,8vw,3rem);margin:8px 0 4px}
+.sub{color:#c4c8e8;margin:0 0 22px}
+.card{background:#1b2140eF;border:1px solid #ffffff20;border-radius:24px;padding:22px;box-shadow:0 18px 55px #0006}
+.wheel-wrap{position:relative;width:min(78vw,340px);aspect-ratio:1;margin:0 auto 18px}
+canvas{width:100%;height:100%;display:block;filter:drop-shadow(0 8px 16px #0006)}
+.pointer{position:absolute;z-index:2;top:-5px;left:50%;transform:translateX(-50%);width:0;height:0;border-left:17px solid transparent;border-right:17px solid transparent;border-top:34px solid #fff;filter:drop-shadow(0 2px 3px #000)}
+button{border:0;border-radius:999px;padding:14px 28px;font-size:1.05rem;font-weight:800;background:linear-gradient(135deg,#a99cff,#6f63ed);color:#11142a;cursor:pointer}
+button:disabled{opacity:.5;cursor:not-allowed}
+#status{min-height:28px;margin:16px 0 6px;font-weight:700}
+#remaining{color:#c4c8e8;font-size:.95rem}
+.names{display:flex;gap:8px;flex-wrap:wrap;justify-content:center;margin-top:14px}
+.name{background:#ffffff12;border:1px solid #ffffff20;border-radius:999px;padding:7px 12px}
+.note{font-size:.78rem;line-height:1.45;color:#aeb4d8;margin:18px 4px 0}
+</style>
+</head>
+<body>
+<main>
+  <h1>🎡 Spin the Wheel</h1>
+  <p class="sub">One shared wheel • Live updates for everyone</p>
+  <section class="card">
+    <div class="wheel-wrap"><div class="pointer"></div><canvas id="wheel" width="700" height="700"></canvas></div>
+    <button id="spin">SPIN</button>
+    <div id="status" role="status">Connecting to the shared wheel…</div>
+    <div id="remaining"></div>
+    <div class="names" id="names"></div>
+  </section>
+  <p class="note">Everyone using this link sees the same remaining names. No sign-in is required. Without sign-in or participant codes, the site cannot reliably limit each person to one spin.</p>
+</main>
+<script type="module">
+import { initializeApp } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-app.js";
+import { getDatabase, ref, onValue, runTransaction } from "https://www.gstatic.com/firebasejs/10.14.1/firebase-database.js";
+
+const firebaseConfig = {
+  apiKey: "AIzaSyCYoU624d1jaaURfLBTEJ2GYSFjir3eHl0",
+  authDomain: "shared-spin-wheel.firebaseapp.com",
+  databaseURL: "https://shared-spin-wheel-default-rtdb.asia-southeast1.firebasedatabase.app",
+  projectId: "shared-spin-wheel",
+  storageBucket: "shared-spin-wheel.firebasestorage.app",
+  messagingSenderId: "1088588217266",
+  appId: "1:1088588217266:web:990a82d2d43df446fa02ab"
+};
+
+const initialNames = ["Yen", "Angelo", "Angelica", "Yanna"];
+const app = initializeApp(firebaseConfig);
+const db = getDatabase(app);
+const wheelRef = ref(db, "sharedWheel");
+const canvas = document.getElementById("wheel");
+const ctx = canvas.getContext("2d");
+const spinButton = document.getElementById("spin");
+const statusEl = document.getElementById("status");
+const remainingEl = document.getElementById("remaining");
+const namesEl = document.getElementById("names");
+let names = [...initialNames];
+let rotation = 0;
+let busy = false;
+let initialized = false;
+const colors = ["#7869e8","#ee8cbd","#38b9aa","#f2b84b","#6f9be8"];
+
+function drawWheel(){
+  const size=canvas.width, c=size/2, radius=size/2-10;
+  ctx.clearRect(0,0,size,size);
+  if(!names.length){
+    ctx.beginPath();ctx.arc(c,c,radius,0,Math.PI*2);ctx.fillStyle="#30385f";ctx.fill();
+    ctx.fillStyle="#fff";ctx.font="bold 36px system-ui";ctx.textAlign="center";ctx.fillText("ALL DONE!",c,c+12);return;
+  }
+  const slice=Math.PI*2/names.length;
+  names.forEach((name,i)=>{
+    const start=rotation-Math.PI/2+i*slice, end=start+slice;
+    ctx.beginPath();ctx.moveTo(c,c);ctx.arc(c,c,radius,start,end);ctx.closePath();
+    ctx.fillStyle=colors[i%colors.length];ctx.fill();
+    ctx.strokeStyle="#ffffff";ctx.lineWidth=5;ctx.stroke();
+    ctx.save();ctx.translate(c,c);ctx.rotate(start+slice/2);
+    ctx.textAlign="right";ctx.textBaseline="middle";ctx.fillStyle="#fff";
+    ctx.font="bold 34px system-ui";ctx.shadowColor="#0006";ctx.shadowBlur=4;
+    ctx.fillText(name,radius-28,0);ctx.restore();
+  });
+  ctx.beginPath();ctx.arc(c,c,37,0,Math.PI*2);ctx.fillStyle="#fff";ctx.fill();
+  ctx.beginPath();ctx.arc(c,c,23,0,Math.PI*2);ctx.fillStyle="#25294b";ctx.fill();
+}
+function render(){
+  drawWheel();
+  namesEl.replaceChildren();
+  names.forEach(n=>{const el=document.createElement("span");el.className="name";el.textContent=n;namesEl.append(el)});
+  remainingEl.textContent=`${names.length} ${names.length===1?"name":"names"} remaining`;
+  if(!busy) spinButton.disabled=!names.length;
+  if(!names.length) statusEl.textContent="The wheel is finished!";
+}
+onValue(wheelRef, async snapshot=>{
+  if(!snapshot.exists()){
+    if(!initialized){
+      initialized=true;
+      try { await runTransaction(wheelRef,current=>current===null?{names:initialNames,lastWinner:""}:current); }
+      catch(e){statusEl.textContent="Database setup error: "+e.message;}
+    }
+    return;
+  }
+  initialized=true;
+  const data=snapshot.val();
+  names=Array.isArray(data.names)?data.names.filter(n=>typeof n==="string"):[];
+  render();
+},error=>{statusEl.textContent="Connection error: "+error.message;spinButton.disabled=true;});
+
+spinButton.addEventListener("click",async()=>{
+  if(busy||!names.length)return;
+  busy=true;spinButton.disabled=true;statusEl.textContent="Spinning…";
+  try{
+    const result=await runTransaction(wheelRef,current=>{
+      if(!current||!Array.isArray(current.names)||!current.names.length)return;
+      const list=current.names.slice();
+      const index=Math.floor(Math.random()*list.length);
+      const winner=list.splice(index,1)[0];
+      return {...current,names:list,lastWinner:winner};
+    });
+    if(!result.committed){statusEl.textContent="The wheel has already finished.";return;}
+    const winner=result.snapshot.val()?.lastWinner;
+    const currentNames=result.snapshot.val()?.names||[];
+    const duration=2600;
+    const start=performance.now();
+    const startRotation=rotation;
+    const turns=5+Math.random()*2;
+    const target=startRotation+turns*Math.PI*2;
+    function animate(now){
+      const t=Math.min(1,(now-start)/duration);
+      const eased=1-Math.pow(1-t,4);
+      rotation=startRotation+(target-startRotation)*eased;
+      drawWheel();
+      if(t<1)requestAnimationFrame(animate);
+      else{
+        names=currentNames;
+        render();
+        statusEl.textContent=winner?`🎉 ${winner} is the winner!`:"No names left.";
+        busy=false;spinButton.disabled=!names.length;
+      }
+    }
+    requestAnimationFrame(animate);
+  }catch(e){
+    statusEl.textContent="Couldn't spin: "+e.message;
+    busy=false;spinButton.disabled=!names.length;
+  }
+});
+render();
+</script>
+</body>
+</html>
